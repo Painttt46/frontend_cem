@@ -64,6 +64,7 @@
                     <Button icon="pi pi-pencil" size="small" text @click="editQuota(data, type)" />
                   </div>
                   <small class="remaining">คงเหลือ: {{ fmtNum(data[`${type.value}_remaining`] || 0) }} วัน ({{ fmtNum((data[`${type.value}_remaining`] || 0) * 8) }} ชม.)</small>
+                  <small v-if="data[`${type.value}_pending`] > 0" class="pending-quota">รออนุมัติ: {{ fmtNum(data[`${type.value}_pending`]) }} วัน ({{ fmtNum(data[`${type.value}_pending`] * 8) }} ชม.)</small>
                 </div>
               </template>
             </Column>
@@ -305,6 +306,7 @@ const searchColumns = computed(() => [
   ...leaveTypes.value.flatMap(type => [
     { field: `${type.value}_remaining`, header: `${type.label} — คงเหลือ (วัน)`, type: 'number' },
     { field: `${type.value}_used`, header: `${type.label} — ใช้ไป (วัน)`, type: 'number' },
+    { field: `${type.value}_pending`, header: `${type.label} — รออนุมัติ (วัน)`, type: 'number' },
     { field: `${type.value}_quota`, header: `${type.label} — โควต้า (วัน)`, type: 'number' }
   ])
 ])
@@ -485,6 +487,8 @@ const loadUsers = async () => {
           userData[`${leaveType}_quota`] = data?.quota || 0
           userData[`${leaveType}_used`] = data?.usedDays || 0
           userData[`${leaveType}_remaining`] = data?.remainingDays || 0
+          // ใบที่ยื่นแล้วแต่ยังไม่อนุมัติ — กันโควตาไว้แล้ว พนักงานยื่นเกิน "คงเหลือ − รออนุมัติ" ไม่ได้
+          userData[`${leaveType}_pending`] = data?.pendingDays || 0
         }
         
         return userData
@@ -930,6 +934,13 @@ const submitLeaveType = async () => {
 .remaining {
   font-size: max(0.85rem, var(--min-fs));
   color: #525f70;
+  padding-left: 60px;
+}
+
+/* วันที่ยื่นแล้วแต่ยังไม่อนุมัติ (กันโควตาไว้แล้ว) — สีน้ำตาลเข้ม contrast ≥ 4.5:1 บนพื้นขาว/แถวสลับสี */
+.quota-cell .pending-quota {
+  font-size: max(0.8rem, var(--min-fs));
+  color: #92400e;
   padding-left: 60px;
 }
 

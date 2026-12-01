@@ -41,11 +41,13 @@
           <!-- Quota Display -->
           <div class="quota-display" :class="{ 'quota-placeholder': !selectedQuota }">
             <div v-if="selectedQuota" class="quota-info">
-              <span class="quota-label">โควต้าคงเหลือ:</span>
-              <span class="quota-value" :class="getQuotaClass(selectedQuota.remainingDays)">
-                {{ selectedQuota.remainingDays }} วัน ({{ selectedQuota.remainingHours }} ชม.)
+              <span class="quota-label">โควต้าใช้ได้{{ quotaYearLabel }}:</span>
+              <span class="quota-value" :class="getQuotaClass(selectedQuota.availableDays)">
+                {{ fmtDays(selectedQuota.availableDays) }} วัน ({{ fmtDays(selectedQuota.availableHours) }} ชม.)
               </span>
-              <span class="quota-total">(จาก {{ selectedQuota.quota }} วัน / {{ selectedQuota.quotaHours }} ชม.)</span>
+              <span class="quota-total">
+                (จาก {{ fmtDays(selectedQuota.quota) }} วัน / {{ fmtDays(selectedQuota.quotaHours) }} ชม.<template v-if="selectedQuota.pendingDays > 0"> · ใบที่รออนุมัติ {{ fmtDays(selectedQuota.pendingDays) }} วัน</template>)
+              </span>
             </div>
             <div v-else class="quota-placeholder-text">
               เลือกประเภทการลาเพื่อดูโควต้า
@@ -289,8 +291,8 @@ export default {
       filteredUsers: [],
       selectedDelegate: null,
       maxDisplayUsers: 50,
-      quotaData: {},
-      selectedQuota: null,
+      // โควตาแยกตามปี { 2026: { ลาพักร้อน: {...} } } — ลาเดือนหน้าที่ข้ามปีต้องดูโควตาปีนั้น (เดิมดูแต่ปีนี้)
+      quotaByYear: {},
       holidays: [],
       submitting: false,
       workHours: {
@@ -316,6 +318,9 @@ export default {
     },
     'formData.endDate'() {
       this.updateEndDateTime()
+    },
+    quotaYear(year) {
+      if (!this.quotaByYear[year]) this.loadQuota([year])
     }
   },
   computed: {
@@ -475,10 +480,27 @@ export default {
       }
       return '0 วัน (0 ชม.)'
     },
+    // ปีของวันเริ่มลา (ยังไม่เลือกวัน = ปีนี้) — โควตาที่แสดงและใช้ตรวจเป็นของปีนี้
+    quotaYear() {
+      return this.formData.startDate ? new Date(this.formData.startDate).getFullYear() : new Date().getFullYear()
+    },
+    quotaYearLabel() {
+      return this.quotaYear === new Date().getFullYear() ? '' : ` ปี ${this.quotaYear + 543}`
+    },
+    quotaData() {
+      return this.quotaByYear[this.quotaYear] || {}
+    },
+    selectedQuota() {
+      return (this.formData.leaveType && this.quotaData[this.formData.leaveType]) || null
+    },
     leaveTypesWithQuota() {
+      // ปิดประเภทการลาเมื่อ "ใช้ได้" (หักใบรออนุมัติแล้ว) หมดทุกปีที่ยื่นได้ — ปลายปียังเลือกได้ถ้าปีหน้ายังเหลือ
+      const years = this.quotaCandidateYears().filter(y => this.quotaByYear[y])
       return this.leaveTypes.map(type => {
-        const quota = this.quotaData[type.value];
-        const disabled = quota && quota.remainingDays <= 0;
+        const disabled = years.length > 0 && years.every(y => {
+          const quota = this.quotaByYear[y][type.value]
+          return quota && quota.availableDays <= 0
+        })
         return {
           ...type,
           disabled: disabled
@@ -633,16 +655,35 @@ export default {
       return option.disabled;
     },
 
+    // ปีที่ยื่นลาได้: ปีนี้ ปีหน้า (ลาล่วงหน้าข้ามปี) และปีก่อนสำหรับผู้อนุมัติขั้น 2 (ยื่นย้อนหลังแทนพนักงาน)
+    quotaCandidateYears() {
+      const y = new Date().getFullYear()
+      return this.isLevel2Approver ? [y - 1, y, y + 1] : [y, y + 1]
+    },
+    quotaUserId() {
+      if (this.isLevel2Approver) return this.selectedLeaveUser?.id || null
+      return localStorage.getItem('soc_user_id')
+    },
+    fmtDays(n) {
+      return parseFloat((Number(n) || 0).toFixed(2))
+    },
+    // โหลดโควตาของปีที่ระบุ (ของพนักงานที่กำลังยื่นให้) แล้วเก็บแยกตามปี
+    async loadQuota(years) {
+      const userId = this.quotaUserId()
+      if (!userId) return
+      const results = await Promise.all(years.map(year =>
+        axios.get(`/api/leave/quota/${userId}`, { params: { year } }).then(r => [year, r.data])
+      ))
+      if (String(this.quotaUserId()) !== String(userId)) return // เปลี่ยนพนักงานระหว่างโหลด
+      const next = { ...this.quotaByYear }
+      for (const [year, data] of results) next[year] = data
+      this.quotaByYear = next
+    },
+
     async loadQuotaData() {
       try {
-        const userId = localStorage.getItem('soc_user_id');
-        const response = await axios.get(`/api/leave/quota/${userId}`);
-        this.quotaData = response.data;
-        
-        // Update selected quota if leave type is already selected
-        if (this.formData.leaveType) {
-          this.selectedQuota = this.quotaData[this.formData.leaveType];
-        }
+        this.quotaByYear = {}
+        await this.loadQuota([...new Set([...this.quotaCandidateYears(), this.quotaYear])])
       } catch (error) {
         this.$toast.add({
           severity: 'error',
@@ -731,12 +772,6 @@ export default {
     },
 
     onLeaveTypeChange() {
-      if (this.formData.leaveType && this.quotaData[this.formData.leaveType]) {
-        this.selectedQuota = this.quotaData[this.formData.leaveType];
-      } else {
-        this.selectedQuota = null;
-      }
-
       // Clear dates if they're before the new minStartDate
       const minDate = this.minStartDate
       // เปิดปฏิทินที่เดือนปัจจุบัน (ถ้าวันแรกที่เลือกได้อยู่ในอนาคต เช่น ต้องลาล่วงหน้า ค่อยเปิดที่เดือนนั้น)
@@ -759,8 +794,7 @@ export default {
 
     async onLeaveUserChange() {
       if (!this.selectedLeaveUser) {
-        this.quotaData = {}
-        this.selectedQuota = null
+        this.quotaByYear = {}
         return
       }
       try {
@@ -770,15 +804,11 @@ export default {
         this.workHours = await this.fetchWorkHours(userId, userRole)
         this.generateAllowedTimes()
         
-        // โหลด quota
-        const response = await axios.get(`/api/leave/quota/${this.selectedLeaveUser.id}`)
-        this.quotaData = response.data
-        if (this.formData.leaveType) {
-          this.selectedQuota = this.quotaData[this.formData.leaveType] || null
-        }
+        // โหลด quota ของพนักงานที่เลือก (ทุกปีที่ยื่นได้)
+        this.quotaByYear = {}
+        await this.loadQuota([...new Set([...this.quotaCandidateYears(), this.quotaYear])])
       } catch {
-        this.quotaData = {}
-        this.selectedQuota = null
+        this.quotaByYear = {}
       }
     },
 
@@ -811,13 +841,16 @@ export default {
         return
       }
 
-      // Check quota before submitting
-      if (this.selectedQuota && this.selectedQuota.remainingDays <= 0) {
+      // Check quota before submitting — "ใช้ได้" = คงเหลือ − ใบที่ยื่นไว้แล้วแต่ยังไม่อนุมัติ (เดิมไม่หักใบรออนุมัติ จึงยื่นซ้อนจนเกินโควต้าได้)
+      const quotaNote = (q) => q.pendingDays > 0
+        ? ` (คงเหลือ ${this.fmtDays(q.remainingDays)} วัน หักใบที่รออนุมัติอยู่ ${this.fmtDays(q.pendingDays)} วันแล้ว)`
+        : ''
+      if (this.selectedQuota && this.selectedQuota.availableDays <= 0) {
         this.$toast.add({
           severity: 'error',
           summary: 'โควต้าหมด',
-          detail: 'โควต้าการลาประเภทนี้ใช้หมดแล้ว กรุณาเลือกประเภทอื่น',
-          life: 4000
+          detail: `โควต้าการลาประเภทนี้${this.quotaYearLabel}ใช้หมดแล้ว${quotaNote(this.selectedQuota)} กรุณาเลือกประเภทอื่น`,
+          life: 5000
         })
         return
       }
@@ -833,12 +866,14 @@ export default {
         })
         return
       }
-      if (this.selectedQuota && requestedDays > this.selectedQuota.remainingDays) {
+      const sameYear = !this.formData.startDateTime || !this.formData.endDateTime ||
+        new Date(this.formData.startDateTime).getFullYear() === new Date(this.formData.endDateTime).getFullYear()
+      if (this.selectedQuota && sameYear && requestedDays > this.selectedQuota.availableDays + 0.0001) {
         this.$toast.add({
           severity: 'error',
           summary: 'เกินโควต้า',
-          detail: `ขอลา ${requestedDays} วัน แต่เหลือโควต้า ${this.selectedQuota.remainingDays} วัน`,
-          life: 4000
+          detail: `ขอลา ${this.fmtDays(requestedDays)} วัน แต่ใช้ได้อีก ${this.fmtDays(this.selectedQuota.availableDays)} วัน${quotaNote(this.selectedQuota)}`,
+          life: 5000
         })
         return
       }
@@ -1068,10 +1103,9 @@ export default {
       }
       this.selectedDelegate = null
       this.selectedLeaveUser = null
-      this.selectedQuota = null
       // Reload quota for current user if level 2 approver
       if (this.isLevel2Approver) {
-        this.quotaData = {}
+        this.quotaByYear = {}
       } else {
         this.loadQuotaData()
       }
