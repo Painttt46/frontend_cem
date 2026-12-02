@@ -5,7 +5,15 @@
       <Button icon="pi pi-chevron-left" text rounded size="small" aria-label="เดือนก่อนหน้า" @click="shiftMonth(-1)" />
       <div class="sc-title" aria-live="polite">{{ monthTitle }}</div>
       <Button icon="pi pi-chevron-right" text rounded size="small" aria-label="เดือนถัดไป" @click="shiftMonth(1)" />
-      <Button v-if="!isCurrentMonth" label="วันนี้" text size="small" class="sc-today-btn" @click="goToday" />
+      <Button v-if="!isCurrentMonth" label="วันนี้" text size="small" @click="goToday" />
+      <div class="sc-view" role="group" aria-label="รูปแบบการแสดง">
+        <button type="button" :class="{ active: view === 'grid' }" :aria-pressed="view === 'grid'" @click="setView('grid')">
+          <i class="pi pi-calendar"></i> ปฏิทิน
+        </button>
+        <button type="button" :class="{ active: view === 'list' }" :aria-pressed="view === 'list'" @click="setView('list')">
+          <i class="pi pi-list"></i> รายการ
+        </button>
+      </div>
     </div>
 
     <!-- สรุปเดือนนี้ -->
@@ -16,6 +24,7 @@
       <span v-if="summary.pendingLeaves" class="sum-pending"><b>{{ summary.pendingLeaves }}</b> ใบรออนุมัติ</span>
     </div>
 
+    <template v-if="view === 'grid'">
     <div class="sc-grid-wrap">
       <div class="sc-grid" role="grid" :aria-label="`ปฏิทินของ ${userLabel} ${monthTitle}`">
         <div v-for="(d, i) in weekDays" :key="'h' + i" class="sc-dow" :class="{ weekend: i >= 5 }" role="columnheader">{{ d }}</div>
@@ -45,9 +54,15 @@
             :class="{ pending: lv.isPending }"
             :style="leaveStyle(lv)"
           >{{ lv.shortLabel }}</span>
-          <span v-if="day.works.length" class="sc-work" :class="{ advance: day.iso > todayIso }">
-            {{ day.iso > todayIso ? 'แผน' : 'งาน' }} {{ day.works.length }}
-          </span>
+          <!-- งาน: SO + ชื่องาน (ชี้ค้างเห็นเวลา/ขั้นตอน/สถานที่) — ไม่พอที่ให้ขึ้น +N -->
+          <span
+            v-for="w in day.works.slice(0, workLines(day))"
+            :key="'w' + w.id"
+            class="sc-work"
+            :class="{ advance: day.iso > todayIso }"
+            :title="workTitle(w)"
+          ><b v-if="w.so_number" class="sc-so">{{ w.so_number }}</b> {{ w.task_name || 'ไม่ระบุโครงการ' }}</span>
+          <span v-if="day.works.length > workLines(day)" class="sc-more">+{{ day.works.length - workLines(day) }} งาน</span>
           <!-- จอแคบ: จุดสีแทนข้อความ -->
           <span class="sc-dots" aria-hidden="true">
             <i v-for="lv in day.leaves.slice(0, 2)" :key="'d' + lv.id" class="dot" :class="{ pending: lv.isPending }" :style="{ background: lv.isPending ? 'transparent' : lv.color, borderColor: lv.color }"></i>
@@ -100,6 +115,40 @@
         <div v-if="loggedEarly(w)" class="sd-sub sd-logged">ลงไว้เมื่อ {{ shortDateTime(w.created_at) }}</div>
       </div>
     </div>
+    </template>
+
+    <!-- มุมมองรายการ: ทุกวันในเดือนที่มีงาน/ลา/วันหยุด อ่านง่ายบนมือถือ -->
+    <div v-else class="sc-list" :aria-busy="loading">
+      <p v-if="loadError" class="sc-error" role="alert"><i class="pi pi-exclamation-triangle"></i> {{ loadError }}</p>
+      <div v-if="loading && !agenda.length" class="sd-empty"><i class="pi pi-spin pi-spinner"></i> กำลังโหลด...</div>
+      <div v-else-if="!agenda.length" class="sd-empty">เดือนนี้ไม่มีการลา การลงงาน หรือวันหยุด</div>
+      <div v-for="day in agenda" :key="'a' + day.iso" class="ag-day" :class="{ today: day.iso === todayIso, off: day.off }">
+        <div class="ag-date" :aria-label="longDate(day.date)">
+          <span class="ag-dow">{{ dowShort(day.date) }}</span>
+          <span class="ag-num">{{ day.date.getDate() }}</span>
+        </div>
+        <div class="ag-items">
+          <div v-if="day.holiday" class="ag-holiday"><i class="pi pi-flag"></i> วันหยุด: {{ day.holiday }}</div>
+          <div v-for="lv in day.leaves" :key="'al' + lv.id" class="ag-item" :style="{ borderLeftColor: lv.color }">
+            <div class="ag-line">
+              <span class="sd-badge" :style="{ backgroundColor: $accessibleBg(lv.color) }">{{ lv.typeLabel }}</span>
+              <span class="ag-time">{{ lv.timeText }}</span>
+              <span class="sd-status" :class="'st-' + lv.status">{{ lv.statusLabel }}</span>
+            </div>
+          </div>
+          <div v-for="w in day.works" :key="'aw' + w.id" class="ag-item ag-work" :class="{ advance: day.iso > todayIso }">
+            <div class="ag-line">
+              <span class="ag-time">{{ hhmm(w.start_time) }}–{{ hhmm(w.end_time) }}</span>
+              <b v-if="w.so_number" class="ag-so">{{ w.so_number }}</b>
+              <span class="ag-task">{{ w.task_name || 'ไม่ระบุโครงการ' }}</span>
+              <span v-if="day.iso > todayIso" class="sd-tag sd-tag-advance">ล่วงหน้า</span>
+            </div>
+            <div v-if="stepNames(w) || w.location" class="ag-sub">{{ [stepNames(w), w.location].filter(Boolean).join(' · ') }}</div>
+            <div v-if="w.work_description" class="ag-desc">{{ w.work_description }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -114,6 +163,15 @@ const THAI_DAYS = ['อาทิตย์', 'จันทร์', 'อังค�
 const LEAVE_STATUS = { pending: 'รออนุมัติ', pending_level2: 'รออนุมัติขั้น 2', approved: 'อนุมัติแล้ว', cancel: 'ขอยกเลิก' }
 const pad = (n) => String(n).padStart(2, '0')
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+// จอแคบ (มือถือ) เริ่มที่มุมมองรายการ — ช่องปฏิทินเล็กเกินจะใส่ชื่องาน / จำที่ผู้ใช้เลือกไว้ในเครื่อง
+const VIEW_KEY = 'userScheduleView'
+const initialView = () => {
+  try {
+    const saved = localStorage.getItem(VIEW_KEY)
+    if (saved === 'grid' || saved === 'list') return saved
+  } catch { /* storage ใช้ไม่ได้ */ }
+  return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(max-width: 560px)').matches ? 'list' : 'grid'
+}
 const parseYmd = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d) }
 
 export default {
@@ -136,6 +194,7 @@ export default {
       loading: false,
       loadError: '',
       weekDays: ['จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส', 'อา'],
+      view: initialView(),
       requestSeq: 0
     }
   },
@@ -214,6 +273,10 @@ export default {
         })
       }
       return days
+    },
+    // วันในเดือนนี้ที่มีอะไรให้ดู (มุมมองรายการ)
+    agenda() {
+      return this.gridDays.filter(d => d.inMonth && (d.holiday || d.leaves.length || d.works.length))
     },
     selectedDay() {
       return this.gridDays.find(d => d.iso === this.selectedIso) || null
@@ -317,9 +380,29 @@ export default {
       const parts = [this.longDate(day.date)]
       if (day.holiday) parts.push(`วันหยุด ${day.holiday}`)
       day.leaves.forEach(lv => parts.push(`${lv.typeLabel} ${lv.statusLabel}`))
-      if (day.works.length) parts.push(`${day.iso > this.todayIso ? 'ลงงานล่วงหน้า' : 'ลงงาน'} ${day.works.length} รายการ`)
+      if (day.works.length) {
+        const names = day.works.map(w => [w.so_number, w.task_name].filter(Boolean).join(' ')).join(', ')
+        parts.push(`${day.iso > this.todayIso ? 'ลงงานล่วงหน้า' : 'ลงงาน'} ${day.works.length} รายการ: ${names}`)
+      }
       return parts.join(', ')
     },
+    setView(v) {
+      this.view = v
+      try { localStorage.setItem(VIEW_KEY, v) } catch { /* storage ใช้ไม่ได้ */ }
+    },
+    // จำนวนแถวงานที่ใส่ในช่องวันได้ (ช่องมีวันหยุด/ใบลาแล้วเหลือที่น้อยลง)
+    workLines(day) {
+      return Math.max(1, 2 - (day.leaves.length ? 1 : 0) - (day.holiday ? 1 : 0))
+    },
+    workTitle(w) {
+      return [
+        `${this.hhmm(w.start_time)}–${this.hhmm(w.end_time)}`,
+        [w.so_number, w.task_name || 'ไม่ระบุโครงการ'].filter(Boolean).join(' '),
+        this.stepNames(w),
+        w.location
+      ].filter(Boolean).join(' · ')
+    },
+    dowShort(d) { return ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'][d.getDay()] },
     hhmm(t) { return String(t || '').slice(0, 5) },
     hm(d) { return `${pad(d.getHours())}:${pad(d.getMinutes())}` },
     fmt(n) { return parseFloat((Number(n) || 0).toFixed(2)) },
@@ -339,6 +422,7 @@ export default {
 
 .sc-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
 }
@@ -350,8 +434,40 @@ export default {
   text-align: center;
 }
 
-.sc-today-btn {
+/* ปุ่มสลับ ปฏิทิน / รายการ */
+.sc-view {
   margin-left: auto;
+  display: inline-flex;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.sc-view button {
+  border: none;
+  background: #ffffff;
+  color: #334155;
+  padding: 0.3rem 0.65rem;
+  font: inherit;
+  font-size: max(0.82rem, var(--min-fs));
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.sc-view button + button {
+  border-left: 1px solid #cbd5e1;
+}
+
+.sc-view button.active {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.sc-view button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
 .sc-summary {
@@ -401,7 +517,7 @@ export default {
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
-  min-height: 4.4rem;
+  min-height: 5.4rem;
   min-width: 0;
   padding: 3px;
   border: 1px solid #e2e8f0;
@@ -457,7 +573,8 @@ export default {
 
 .sc-holiday,
 .sc-leave,
-.sc-work {
+.sc-work,
+.sc-more {
   display: block;
   font-size: max(0.7rem, var(--min-fs));
   line-height: 1.3;
@@ -483,15 +600,32 @@ export default {
   border: 1.5px dashed;
 }
 
+/* งาน: แถบซ้ายสี + SO ตัวหนา — ฟ้า = ลงงานแล้ว, เขียว = ลงล่วงหน้า / ชื่องานได้ 2 บรรทัด */
 .sc-work {
-  background: #dbeafe;
-  color: #1e40af;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  background: #eff6ff;
+  color: #1e3a8a;
+  border-left: 3px solid #3b82f6;
+  border-radius: 3px;
 }
 
 .sc-work.advance {
-  background: #d1fae5;
-  color: #065f46;
-  border: 1px solid #059669;
+  background: #ecfdf5;
+  color: #064e3b;
+  border-left-color: #059669;
+}
+
+.sc-so {
+  font-weight: 700;
+}
+
+.sc-more {
+  color: #475569;
+  font-weight: 600;
 }
 
 .sc-dots {
@@ -568,13 +702,13 @@ export default {
 }
 
 .lg-work {
-  background: #dbeafe;
-  border: 1px solid #93c5fd;
+  background: #eff6ff;
+  border-left: 3px solid #3b82f6;
 }
 
 .lg-advance {
-  background: #d1fae5;
-  border: 1px solid #059669;
+  background: #ecfdf5;
+  border-left: 3px solid #059669;
 }
 
 .sc-error {
@@ -709,7 +843,120 @@ export default {
   font-size: max(0.75rem, var(--min-fs));
 }
 
-/* จอแคบ: ช่องวันเล็ก ใช้จุดสีแทนข้อความ (รายละเอียดดูด้านล่างเมื่อแตะวัน) */
+/* มุมมองรายการ */
+.sc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.ag-day {
+  display: grid;
+  grid-template-columns: 2.8rem minmax(0, 1fr);
+  gap: 0.6rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.ag-day.today {
+  border: 2px solid #2563eb;
+  padding: calc(0.5rem - 1px) calc(0.6rem - 1px);
+}
+
+.ag-date {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+}
+
+.ag-dow {
+  font-size: max(0.78rem, var(--min-fs));
+  color: #475569;
+  font-weight: 600;
+}
+
+.ag-num {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.ag-day.off .ag-dow,
+.ag-day.off .ag-num {
+  color: #b91c1c;
+}
+
+.ag-items {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.ag-holiday {
+  color: #b91c1c;
+  font-weight: 600;
+  font-size: max(0.85rem, var(--min-fs));
+}
+
+.ag-item {
+  border-left: 3px solid #3b82f6;
+  padding: 0.1rem 0 0.1rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: max(0.85rem, var(--min-fs));
+  min-width: 0;
+}
+
+.ag-work.advance {
+  border-left-color: #059669;
+}
+
+.ag-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0.4rem;
+}
+
+.ag-time {
+  font-weight: 600;
+  color: #334155;
+}
+
+.ag-so {
+  color: #1e3a8a;
+}
+
+.ag-work.advance .ag-so {
+  color: #064e3b;
+}
+
+.ag-task {
+  color: #1e293b;
+  overflow-wrap: anywhere;
+}
+
+.ag-sub {
+  color: #475569;
+  font-size: max(0.8rem, var(--min-fs));
+}
+
+.ag-desc {
+  color: #334155;
+  font-size: max(0.8rem, var(--min-fs));
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* จอแคบ: ช่องวันเล็ก ใช้จุดสีแทนข้อความ (รายละเอียดดูด้านล่างเมื่อแตะวัน หรือใช้มุมมองรายการ) */
 @media (max-width: 560px) {
   .sc-day {
     min-height: 2.9rem;
@@ -722,8 +969,21 @@ export default {
 
   .sc-holiday,
   .sc-leave,
-  .sc-work {
+  .sc-work,
+  .sc-more {
     display: none;
+  }
+
+  /* ปุ่มสลับมุมมองขึ้นบรรทัดใหม่เต็มความกว้าง (เดิมล้นขอบขวา) */
+  .sc-view {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .sc-view button {
+    flex: 1;
+    justify-content: center;
+    padding: 0.4rem 0.5rem;
   }
 
   .sc-dots {
