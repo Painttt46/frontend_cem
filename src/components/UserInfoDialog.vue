@@ -1,5 +1,5 @@
 <template>
-  <Dialog :visible="visible" modal header="ข้อมูลผู้ใช้" :style="{ width: '90vw', maxWidth: '450px' }" position="center" :draggable="false" @update:visible="$emit('update:visible', $event)">
+  <Dialog :visible="visible" modal header="ข้อมูลผู้ใช้" :style="{ width: '95vw', maxWidth: '860px' }" position="center" :draggable="false" @update:visible="$emit('update:visible', $event)">
     <div v-if="loading" class="loading-state">
       <i class="pi pi-spin pi-spinner" style="font-size: 2rem"></i>
       <p>กำลังโหลดข้อมูล...</p>
@@ -47,6 +47,12 @@
           <Badge :value="user.is_active ? 'ใช้งาน' : 'ปิดใช้งาน'" :severity="user.is_active ? 'success' : 'danger'" />
         </div>
       </div>
+
+      <!-- ปฏิทินส่วนตัว: วันที่ลงงาน (รวมที่ลงล่วงหน้า), วันลา และวันหยุดชุดเดียวกับปฏิทินแจ้งลา -->
+      <section class="schedule-section" aria-labelledby="user-schedule-title">
+        <h4 id="user-schedule-title"><i class="pi pi-calendar"></i> ปฏิทินงานและวันลา</h4>
+        <UserScheduleCalendar :userId="user.id" :userLabel="`${user.firstname || ''} ${user.lastname || ''}`.trim()" />
+      </section>
     </div>
 
     <div v-else class="error-state">
@@ -58,9 +64,11 @@
 
 <script>
 import axios from '@/utils/axiosConfig'
+import UserScheduleCalendar from '@/components/UserScheduleCalendar.vue'
 
 export default {
   name: 'UserInfoDialog',
+  components: { UserScheduleCalendar },
   props: {
     visible: Boolean,
     userName: String,
@@ -179,10 +187,32 @@ export default {
   color: #2c3e50;
 }
 
+/* หน้าต่างกว้างขึ้นเพื่อปฏิทิน — ข้อมูลผู้ใช้เรียง 2 คอลัมน์ ไม่ให้หน้าต่างสูงเกิน */
 .user-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem 0.75rem;
+}
+
+.detail-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.schedule-section {
+  margin-top: 1.1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid #e9ecef;
+}
+
+.schedule-section h4 {
+  margin: 0 0 0.6rem;
+  font-size: 1rem;
+  color: #1e293b;
   display: flex;
-  flex-direction: column;
-  gap: 0.6rem;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .detail-row {
@@ -225,10 +255,18 @@ export default {
     font-size: 1rem;
   }
 
+  .user-details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .detail-row {
     flex-direction: column;
     align-items: flex-start;
     gap: 0.25rem;
+  }
+
+  .detail-value {
+    text-align: left;
   }
 
   .detail-label,
